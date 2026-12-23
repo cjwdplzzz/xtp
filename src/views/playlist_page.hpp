@@ -28,6 +28,7 @@ private:
   Config &config_;
   PlayLists &playlists_;
   function<void()> on_play_;
+  function<void()> on_quit_;
 
   array<CategoryData, 3> categories_;
   vector<string> category_entries_ = {"歌单", "专辑", "艺术家"};
@@ -691,6 +692,13 @@ private:
       return true;
     }
     if (!search_active_) {
+      if (!overlayer_.isVisible() &&
+          (event == Event::Character('q') || event == Event::Character('Q'))) {
+        if (on_quit_) {
+          on_quit_();
+        }
+        return true;
+      }
       if (event == Event::Character('/')) {
         search_active_ = true;
         return true;
@@ -800,9 +808,9 @@ private:
 
 public:
   ViewPagePlaylist(Audio &audio, Config &config, PlayLists &playlists,
-                   function<void()> on_play = {})
+                   function<void()> on_play = {}, function<void()> on_quit = {})
       : audio_(audio), config_(config), playlists_(playlists),
-        on_play_(std::move(on_play)),
+        on_play_(std::move(on_play)), on_quit_(std::move(on_quit)),
         overlayer_(
             audio, config, playlists,
             [this] { refreshAfterOverlay(); },

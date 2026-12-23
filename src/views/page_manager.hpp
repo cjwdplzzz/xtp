@@ -1,6 +1,7 @@
 #pragma once
 #include "playing_page.hpp"
 #include "playlist_page.hpp"
+#include "welcome_page.hpp"
 #include <atomic>
 #include <chrono>
 #include <ftxui/ftxui.hpp>
@@ -14,24 +15,53 @@ public:
   enum class Page {
     Playing = 0,
     Playlist = 1,
+    Splash = 2,
   };
 
 private:
-  int active_page_ = static_cast<int>(Page::Playing);
-  std::atomic<int> visible_page_{static_cast<int>(Page::Playing)};
+  int active_page_ = static_cast<int>(Page::Splash);
+  std::atomic<int> visible_page_{static_cast<int>(Page::Splash)};
   Audio &audio_;
   ViewPagePlaying playing_page_;
   ViewPagePlaylist playlist_page_;
+  ViewPageWelcome welcome_page_;
   Component root_;
+  ftxui::App *app_ = nullptr;
+  std::chrono::steady_clock::time_point splash_start_ =
+      std::chrono::steady_clock::now();
+
+  void requestQuit() {
+    if (audio_.is_playing) {
+      audio_.toggle();
+    }
+    if (app_) {
+      app_->Exit();
+    }
+  }
 
 public:
   ViewPageManager(Audio &audio, Config &config, PlayLists &playlists)
       : audio_(audio),
-        playing_page_(audio, config),
-        playlist_page_(audio, config, playlists, [this] { switchTo(Page::Playing); }) {
-    Component tabs =
-        Container::Tab({playing_page_.load(), playlist_page_.load()}, &active_page_);
+        playing_page_(audio, config, [this] { requestQuit(); }),
+        playlist_page_(audio, config, playlists, [this] { switchTo(Page::Playing); },
+                       [this] { requestQuit(); }) {
+    Component tabs = Container::Tab(
+        {playing_page_.load(), playlist_page_.load(), welcome_page_.load()}, &active_page_);
     root_ = tabs | CatchEvent([this](Event e) {
+      // 启动欢迎页：任意键/鼠标跳过，约 3 秒后自动进入播放页
+      if (active_page_ == static_cast<int>(Page::Splash)) {
+        if (e == Event::Custom) {
+          const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                   std::chrono::steady_clock::now() - splash_start_)
+                                   .count();
+          if (elapsed >= xtp_welcome::kSplashDurationMs) {
+            switchTo(Page::Playing);
+          }
+        } else {
+          switchTo(Page::Playing);
+        }
+        return true;
+      }
       // F1：播放页；F2：歌单页
       if (e == Event::F1) {
         switchTo(Page::Playing);
@@ -65,6 +95,7 @@ public:
   // 开启全屏页面循环
   void loop() {
     ftxui::App app = ftxui::App::Fullscreen();
+    app_ = &app;
     std::atomic<bool> quit = false;
     std::thread refresh_thread([&] {
       int frame_tick = 0;
@@ -77,15 +108,17 @@ public:
           // 播放页需要实时刷新频谱；歌单页内容静态，不再定时重绘
           // （持续重绘会让中文输入法候选框闪烁）
         }
-          if (visible_page_.load() == static_cast<int>(Page::Playing) ||
-              audio_.hasFinishedTrack()) {
-            app.Post(ftxui::Event::Custom);
-          }
+        const int page = visible_page_.load();
+        if (page == static_cast<int>(Page::Splash) ||
+            page == static_cast<int>(Page::Playing) || audio_.hasFinishedTrack()) {
+          app.Post(ftxui::Event::Custom);
+        }
       }
     });
     app.Loop(root_);
     quit = true;
     refresh_thread.join();
+    app_ = nullptr;
   }
 
   // 创建页面并运行页面循环

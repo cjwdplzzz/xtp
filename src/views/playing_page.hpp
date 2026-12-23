@@ -4,6 +4,7 @@
 #include "../tools/config.hpp"
 #include "../tools/tools.hpp"
 #include <ftxui/ftxui.hpp>
+#include <functional>
 
 using namespace ftxui;
 
@@ -14,6 +15,7 @@ private:
 
   Audio &audio_;
   Config &config_;
+  function<void()> on_quit_;
   // 动画帧保存/回放（本分支功能）
   FrameRecorder frame_recorder_{100}; // 10fps 最多录 100 帧，约 10 秒
   FramePlayer frame_player_;
@@ -118,7 +120,8 @@ private:
                                Button("暂停/播放", [&] { audio_.toggle(); }, ButtonOption::Ascii()),
                                Button("下一首", [&] { audio_.next(); }, ButtonOption::Ascii())});
     return Renderer(control_menu, [control_menu]() {
-      return control_menu->Render() | size(HEIGHT, EQUAL, 1) | xflex;
+      return hbox({control_menu->Render() | xflex, text("  q:退出") | dim}) |
+             size(HEIGHT, EQUAL, 1);
     });
   }
 
@@ -201,7 +204,8 @@ private:
   }
 
 public:
-  ViewPagePlaying(Audio &audio, Config &config) : audio_(audio), config_(config) {
+  ViewPagePlaying(Audio &audio, Config &config, function<void()> on_quit = {})
+      : audio_(audio), config_(config), on_quit_(std::move(on_quit)) {
     syncSidebar();
     control_bar_ = makeControlBar();
     visible_bar_ = makeVisibleBar();
@@ -222,6 +226,13 @@ public:
                           progress_bar_->Render() | size(HEIGHT, EQUAL, 1)}));
     });
     root_ = root_ | CatchEvent([this](Event e) {
+      // q/Q：主动退出播放器
+      if (e == Event::Character('q') || e == Event::Character('Q')) {
+        if (on_quit_) {
+          on_quit_();
+        }
+        return true;
+      }
       if (e == Event::Character(' ')) {
         audio_.toggle();
         return true;
