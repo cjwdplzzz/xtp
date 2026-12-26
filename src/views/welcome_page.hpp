@@ -10,7 +10,7 @@
 using namespace ftxui;
 
 class ViewPageWelcome {
-  static constexpr int kSplashDurationMs = 3000;
+  static constexpr int kSplashDurationMs = 5000;
 
   Config &config_;
   std::chrono::steady_clock::time_point start_ =
