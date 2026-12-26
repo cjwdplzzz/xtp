@@ -63,6 +63,21 @@ inline vector<Lyrc> jsonToLyrics(const string &text) {
   }
   return lines;
 }
+// 优先读取音频同目录下的同名 .lrc 文件；没有或解析为空时回退到内嵌歌词
+inline vector<Lyrc> getLyricsForSong(const string &file_path,
+                                     const string &embedded_json) {
+  fs::path audio_path(file_path);
+  fs::path lrc_path = audio_path;
+  lrc_path.replace_extension(".lrc");
+  std::error_code ec;
+  if (fs::exists(lrc_path, ec) && fs::is_regular_file(lrc_path, ec)) {
+    auto lines = getLyricsFromFile(lrc_path);
+    if (!lines.empty()) {
+      return lines;
+    }
+  }
+  return jsonToLyrics(embedded_json);
+}
 inline uint getSumTimeFromSong(fs::path path) {
   TagLib::FileRef file(path.c_str());
   if (file.isNull() || file.audioProperties() == nullptr) {

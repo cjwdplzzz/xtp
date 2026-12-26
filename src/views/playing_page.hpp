@@ -33,6 +33,7 @@ private:
 
   string duration_path_;
   uint duration_ms_ = 0;
+  string lyrics_song_path_;
   string lyrics_source_;
   vector<Lyrc> lyric_lines_;
 
@@ -165,9 +166,10 @@ private:
         return vbox({text("NO FILE") | hcenter}) | frame | flex | border;
       }
       const auto &song = audio_.music_list[audio_.playid];
-      if (song.lyrics != lyrics_source_) {
+      if (song.file_path != lyrics_song_path_ || song.lyrics != lyrics_source_) {
+        lyrics_song_path_ = song.file_path;
         lyrics_source_ = song.lyrics;
-        lyric_lines_ = Tools::jsonToLyrics(lyrics_source_);
+        lyric_lines_ = Tools::getLyricsForSong(song.file_path, lyrics_source_);
       }
 
       Elements v_lyrics_ros;

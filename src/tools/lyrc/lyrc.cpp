@@ -12,6 +12,7 @@
 #include <taglib/ogg/xiphcomment.h>
 
 #include <algorithm>
+#include <fstream>
 #include <sstream>
 #include <regex>
 
@@ -198,5 +199,20 @@ std::vector<Lyrc> getLyrics(TagLib::FileRef file) {
                       return a.start_time < b.start_time;
                   });
     }
+    return result;
+}
+
+std::vector<Lyrc> getLyricsFromFile(const std::filesystem::path& lrc_path) {
+    std::vector<Lyrc> result;
+    std::ifstream in(lrc_path, std::ios::binary);
+    if (!in) return result;
+
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    parseLrcString(ss.str(), result);
+    std::sort(result.begin(), result.end(),
+              [](const Lyrc& a, const Lyrc& b) {
+                  return a.start_time < b.start_time;
+              });
     return result;
 }
