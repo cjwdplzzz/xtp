@@ -6,6 +6,9 @@
 #include "tools/tools.hpp"
 #include <bits/stdc++.h>
 #include <platformdirs.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 using namespace std;
 using namespace ftxui;
@@ -13,8 +16,41 @@ namespace fs = filesystem;
 using uint = unsigned int;
 
 namespace {
+#ifdef _WIN32
+// 判断当前进程是否运行在低完整性级别。
+// 例如 exe 所在目录带了 Low Mandatory Label 时，从该目录启动的进程无法写入
+// 普通用户目录，SQLite 会报 "attempt to write a readonly database"。
+bool isLowIntegrityProcess() {
+  HANDLE token = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+    return false;
+  }
+  DWORD length = 0;
+  GetTokenInformation(token, TokenIntegrityLevel, nullptr, 0, &length);
+  bool is_low = false;
+  if (length > 0) {
+    std::vector<BYTE> buffer(length);
+    if (GetTokenInformation(token, TokenIntegrityLevel, buffer.data(), length,
+                            &length)) {
+      auto *label = reinterpret_cast<TOKEN_MANDATORY_LABEL *>(buffer.data());
+      const DWORD count = *GetSidSubAuthorityCount(label->Label.Sid);
+      const DWORD rid = *GetSidSubAuthority(label->Label.Sid, count - 1);
+      is_low = rid < SECURITY_MANDATORY_MEDIUM_RID;
+    }
+  }
+  CloseHandle(token);
+  return is_low;
+}
+#endif
+
 fs::path userConfigPath() {
 #ifdef _WIN32
+  // 低完整性进程无法写 ~/.config 等普通用户目录，但可以写 AppData\LocalLow。
+  if (isLowIntegrityProcess()) {
+    if (const char *profile = getenv("USERPROFILE"); profile && *profile) {
+      return fs::path(profile) / "AppData" / "LocalLow" / "xtp";
+    }
+  }
   // Windows 下也遵循 ~/.config/xtp，与类 Unix 平台的默认路径保持一致
   if (const char *xdg = getenv("XDG_CONFIG_HOME"); xdg && *xdg) {
     return fs::path(xdg) / "xtp";
