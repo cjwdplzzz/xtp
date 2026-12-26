@@ -3,6 +3,7 @@
 #include "playing_page.hpp"
 #include "playlist_page.hpp"
 #include "settings_page.hpp"
+#include "welcome_page.hpp"
 #include <atomic>
 #include <chrono>
 #include <ftxui/ftxui.hpp>
@@ -19,17 +20,20 @@ public:
     Playing = 0,
     Playlist = 1,
     Settings = 2,
+    Splash = 3,
   };
 
 private:
-  int active_page_ = static_cast<int>(Page::Playing);
-  std::atomic<int> visible_page_{static_cast<int>(Page::Playing)};
+  int active_page_ = static_cast<int>(Page::Splash);
+  std::atomic<int> visible_page_{static_cast<int>(Page::Splash)};
   Audio &audio_;
   Config &config_;
   ViewPagePlaying playing_page_;
   ViewPagePlaylist playlist_page_;
   ViewPageSettings settings_page_;
   ViewPageHelperOverlayer helper_page_;
+  ViewPageWelcome welcome_page_;
+  ftxui::App *app_ = nullptr;
   Component root_;
   bool theme_visible_ = false;
   int theme_selected_ = 0;
@@ -82,9 +86,11 @@ public:
         playing_page_(audio, config),
         playlist_page_(audio, config, playlists, [this] { switchTo(Page::Playing); }),
         settings_page_(config, playlists),
-        helper_page_(config) {
+        helper_page_(config),
+        welcome_page_(config) {
       Component tabs = Container::Tab(
-          {playing_page_.load(), playlist_page_.load(), settings_page_.load()},
+          {playing_page_.load(), playlist_page_.load(), settings_page_.load(),
+           welcome_page_.load()},
           &active_page_);
       Component dimmed_tabs =
           tabs | Tools::DimWhen([this] {
@@ -95,6 +101,21 @@ public:
                           helper_page_.visiblePtr()),
                     theme_modal, &theme_visible_) |
               CatchEvent([this](Event e) {
+      // 开屏：3 秒后自动进入播放页；任意键提前跳过；q 退出
+      if (active_page_ == static_cast<int>(Page::Splash)) {
+        if (e == Event::Custom) {
+          if (welcome_page_.finished()) {
+            switchTo(Page::Playing);
+          }
+          return true;
+        }
+        if (e == Event::Character('q') || e == Event::Character('Q')) {
+          requestQuit();
+          return true;
+        }
+        switchTo(Page::Playing);
+        return true;
+      }
       // 歌曲播放结束：在界面线程按当前播放模式自动切歌/循环
       if (e == Event::Custom) {
         audio_.handleTrackFinished();
@@ -147,6 +168,12 @@ public:
       if (helper_page_.isVisible()) {
         return false;
       }
+      // q/Q：退出播放器（播放页、设置页；歌单页有搜索/输入框不拦截）
+      if ((e == Event::Character('q') || e == Event::Character('Q')) &&
+          active_page_ != static_cast<int>(Page::Playlist)) {
+        requestQuit();
+        return true;
+      }
       // F1：播放页；F2：歌单页；F3：设置页
       if (e == Event::F1) {
         switchTo(Page::Playing);
@@ -164,6 +191,15 @@ public:
     });
   }
 
+  void requestQuit() {
+    if (audio_.is_playing) {
+      audio_.toggle();
+    }
+    if (app_ != nullptr) {
+      app_->Exit();
+    }
+  }
+
   void switchTo(Page page) {
     active_page_ = static_cast<int>(page);
     visible_page_.store(active_page_);
@@ -179,6 +215,8 @@ public:
   // 开启全屏页面循环
   void loop() {
     ftxui::App app = ftxui::App::Fullscreen();
+    app_ = &app;
+    welcome_page_.restart();
     std::atomic<bool> quit = false;
     std::thread refresh_thread([&] {
       int frame_tick = 0;
@@ -192,12 +230,14 @@ public:
           // （持续重绘会让中文输入法候选框闪烁）
         }
           if (visible_page_.load() == static_cast<int>(Page::Playing) ||
+              visible_page_.load() == static_cast<int>(Page::Splash) ||
               audio_.hasFinishedTrack()) {
             app.Post(ftxui::Event::Custom);
           }
       }
     });
     app.Loop(root_);
+    app_ = nullptr;
     quit = true;
     refresh_thread.join();
   }
